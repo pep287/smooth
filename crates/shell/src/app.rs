@@ -538,7 +538,7 @@ impl App {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
         }
-        let dance = self.visible && !self.game && playing && !self.motion.reduced && self.screens.iter().any(|s| s.has_wave());
+        let dance = wants_wave(self.visible, playing, self.motion.reduced, self.screens.iter().any(|s| s.has_wave()));
         let player = self.st.track.as_ref().filter(|_| dance).map(|t| t.app.clone());
         if player != self.listening {
             self.listening = player.clone();
@@ -2291,6 +2291,11 @@ pub fn start(run: Run) -> Result<()> {
     Ok(())
 }
 
+/// A game covers one screen. `shown` is whether the wave is to be seen on any, and there it goes on.
+fn wants_wave(visible: bool, playing: bool, reduced: bool, shown: bool) -> bool {
+    visible && playing && !reduced && shown
+}
+
 fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BANDS]) -> Option<[f32; os::audio::BANDS]> {
     (listening && playing).then_some(incoming)
 }
@@ -2320,6 +2325,12 @@ mod tests {
         // Disabling the setting exits game mode immediately even while native Start is open.
         assert!(!step_aside_game(false, true, true, true, false));
         assert!(!step_aside_game(false, true, true, false, true));
+    }
+    #[test]
+    fn the_wave_moves_wherever_it_is_seen() {
+        assert!(wants_wave(true, true, false, true));
+        assert!(!wants_wave(true, true, false, false), "a game or a video covers the only bar");
+        assert!(!wants_wave(true, false, false, true) && !wants_wave(true, true, true, true) && !wants_wave(false, true, false, true));
     }
     #[test]
     fn stale_levels_after_pause_are_ignored() {
