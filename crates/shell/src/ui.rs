@@ -59,6 +59,10 @@ pub mod g {
     pub const HEADPHONES: char = '\u{E7F6}';
     pub const SPEAKER: char = '\u{E7F5}';
     pub const KEYBOARD: char = '\u{E765}';
+    pub const MOUSE: char = '\u{E962}';
+    pub const TOUCHPAD: char = '\u{EFA5}';
+    pub const GAMEPAD: char = '\u{E7FC}';
+    pub const PHONE: char = '\u{E8EA}';
     pub const PERSON: char = '\u{E77B}';
     pub const BRUSH: char = '\u{E771}';
     pub const APPS: char = '\u{E71D}';
@@ -97,6 +101,8 @@ pub enum Role {
     Radio(bool),
     Slider,
     Field,
+    /// Read-only information for screen readers and keyboard scrolling; not clickable.
+    Text,
 }
 
 #[derive(Clone)]
@@ -239,6 +245,14 @@ impl<'a, 'p> Ui<'a, 'p> {
             pic: None,
         });
         self.out.spots.last_mut().unwrap()
+    }
+    /// Declare a read-only area for screen readers and keyboard scrolling without making it clickable.
+    pub fn info(&mut self, r: Rect, label: &str, detail: String) -> &mut Spot {
+        let s = self.spot(r, label, 12.0, Act::None);
+        s.role = Role::Text;
+        s.detail = detail;
+        s.glow = None;
+        s
     }
     pub fn icon_button(&mut self, r: Rect, glyph: char, label: &str, act: Act) -> &mut Spot {
         self.p.icon(glyph, r, 15.0, self.c.dim);

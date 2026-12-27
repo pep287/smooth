@@ -62,6 +62,14 @@ permission, and a click opens that thread. Off until you switch it on under *Not
 **Quick settings** hold Wi-Fi, Bluetooth, sound output, a volume for every app, brightness (external monitors too), power
 mode, colour picker, night light, and the icons other programs keep in the notification area.
 
+**Quick settings → Power** shows batteries for connected Bluetooth devices that report a level to Windows. For 2.4 GHz
+receivers, controllers, and earbuds with device-specific protocols, Smooth can also use
+[BatteryHub](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor). Smooth reads BatteryHub's status file when available
+or requests readings from the Windows installer copy or `BatteryHub.exe` on `PATH`. For a portable copy, set
+`SMOOTH_BATTERYHUB` to its absolute path. Smooth refreshes the readings every
+30 seconds while the Power panel or the **Device batteries** island is visible. Enable the island under **Settings → Bar → Islands**.
+It shows each device with an icon and its battery level. Click the island for device names and charging details.
+
 ![Light theme: weather, home panel and Start](docs/images/light.jpg)
 
 Colours follow the wallpaper. There is a dark and a light theme, keyboard control everywhere, names and values for screen readers,

@@ -27,11 +27,13 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::{Receiver, Sender, SyncSender};
 use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
+
+const BATTERY_REFRESH: Duration = Duration::from_secs(30);
 
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +68,7 @@ pub enum Tick {
     Files,
     Towns,
     Rescan,
+    PeripheralBatteries,
     Weather,
     Calendars,
     Github,
@@ -128,6 +131,7 @@ pub struct Services {
     pub notes: Option<Sender<notify::Cmd>>,
     pub light: Sender<power::Cmd>,
     pub power: Sender<power::Pick>,
+    pub peripheral_batteries: SyncSender<()>,
     pub stats: Sender<StatsAsk>,
     pub clips: Sender<()>,
     pub loader: Loader,
@@ -171,6 +175,7 @@ pub struct App {
     used_up: HashMap<(String, String, i64), f32>,
     /// When T3 Code last wrote something.
     agents_at: Option<(u64, std::time::SystemTime)>,
+    batteries_due: Instant,
     // The pointer and the keyboard.
     pub hover: Option<(isize, Slot, Option<Place>)>,
     /// Where it is, on which input window.
@@ -270,6 +275,7 @@ impl App {
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
             light: power::brightness(link.post(Msg::Screens)),
             power: power::schemes(link.post(Msg::Schemes)),
+            peripheral_batteries: os::peripherals::start(link.post(Msg::PeripheralBatteries)),
             stats: jobs::stats(&link),
             clips: jobs::clips(&link),
             loader: Loader::new(&link),
@@ -292,6 +298,7 @@ impl App {
             walls: HashMap::new(),
             used_up: HashMap::new(),
             agents_at: None,
+            batteries_due: Instant::now(),
             hover: None,
             pointer: None,
             last: (0, 0),
@@ -509,6 +516,11 @@ impl App {
         } else if !stats {
             self.cancel(Tick::Stats);
         }
+        if self.wants_batteries() {
+            self.at(Tick::PeripheralBatteries, self.batteries_due);
+        } else {
+            self.cancel(Tick::PeripheralBatteries);
+        }
         // The second hand: a running timer, or a song that is being looked at.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
@@ -541,6 +553,11 @@ impl App {
                 }
             }
         }
+    }
+
+    fn wants_batteries(&self) -> bool {
+        let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
+        wants_batteries(self.panel(), bar, &self.st.cfg.bar.order)
     }
 
     fn tick(&mut self, t: Tick) {
@@ -652,6 +669,17 @@ impl App {
                 };
                 let _ = self.to.net.send(cmd);
                 self.after(Tick::Rescan, 10_000);
+            }
+            Tick::PeripheralBatteries => {
+                if self.wants_batteries() {
+                    let now = Instant::now();
+                    if now >= self.batteries_due + BATTERY_REFRESH && self.st.peripheral_batteries.take().is_some() {
+                        self.dirty |= topic::PERIPHERALS;
+                    }
+                    let _ = self.to.peripheral_batteries.try_send(());
+                    self.batteries_due = now + BATTERY_REFRESH;
+                    self.at(Tick::PeripheralBatteries, self.batteries_due);
+                }
             }
             Tick::Weather => {
                 if let Some(t) = &self.st.cfg.weather.town {
@@ -961,6 +989,12 @@ impl App {
                 if st.net != n {
                     st.net = n;
                     self.dirty |= topic::NET;
+                }
+            }
+            Msg::PeripheralBatteries(devices) => {
+                if st.peripheral_batteries.as_ref() != Some(&devices) {
+                    st.peripheral_batteries = Some(devices);
+                    self.dirty |= topic::PERIPHERALS;
                 }
             }
             Msg::Screens(v) => {
@@ -2261,6 +2295,10 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
     (listening && playing).then_some(incoming)
 }
 
+fn wants_batteries(panel: Option<&What>, bar: bool, order: &[Island]) -> bool {
+    matches!(panel, Some(What::Quick(Quick::Power) | What::Widget(Island::Batteries))) || bar && order.contains(&Island::Batteries)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2318,5 +2356,20 @@ mod tests {
         assert!(!power_source_changed(base, Some(bat(80, true, false, false, Some(240)))));
         assert!(!power_source_changed(base, Some(bat(81, true, false, false, None))));
         assert!(!power_source_changed(None, None));
+    }
+
+    #[test]
+    fn battery_refresh_tracks_configured_island_and_open_panels() {
+        let with_island = [Island::Status, Island::Pill, Island::Apps, Island::Batteries];
+        let without_island = [Island::Status, Island::Pill, Island::Apps];
+        // Still refreshes when configured on a visible bar even if layout crowded the island out.
+        assert!(wants_batteries(None, true, &with_island));
+        assert!(!wants_batteries(None, true, &without_island));
+        // Stops when no bar is visible and no battery panel is open.
+        assert!(!wants_batteries(None, false, &with_island));
+        assert!(!wants_batteries(Some(&What::Quick(Quick::Sound)), false, &with_island));
+        // Open battery panels always refresh regardless of bar visibility or island config.
+        assert!(wants_batteries(Some(&What::Quick(Quick::Power)), false, &without_island));
+        assert!(wants_batteries(Some(&What::Widget(Island::Batteries)), false, &without_island));
     }
 }
