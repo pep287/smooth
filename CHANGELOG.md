@@ -15,6 +15,7 @@ those who use Smooth: what they will notice, in plain words.
 - The wave beside a song moves on outputs with more than two channels, such as 7.1 headsets. Some of them kept it still.
 - The wave follows the beat more closely.
 - The wave goes on in a bar on another screen while a game has the focus.
+- The wave also moves when the animation effects of Windows are switched off.
 - The pill follows the player that started last. A video in Zen or Firefox no longer hides behind a paused Spotify, or the other way round.
 - The title and the cover of a video no longer stay those of the one before.
 - A player that does not answer no longer holds up the others.
