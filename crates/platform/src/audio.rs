@@ -10,6 +10,7 @@ use windows::Win32::Devices::Properties::DEVPKEY_Device_FriendlyName;
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Media::Audio::Endpoints::*;
 use windows::Win32::Media::Audio::*;
+use windows::Win32::Media::Multimedia::WAVE_FORMAT_IEEE_FLOAT;
 use windows::Win32::System::Com::*;
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -394,21 +395,22 @@ fn rank(app: &str, playing: &[Session], peak: f32, usual: bool) -> (bool, bool, 
 }
 
 const N: usize = 1024;
+const RATE: u32 = 48000;
+/// Two channels of 32-bit float.
+fn stereo() -> WAVEFORMATEX {
+    WAVEFORMATEX { wFormatTag: WAVE_FORMAT_IEEE_FLOAT as u16, nChannels: 2, nSamplesPerSec: RATE, nAvgBytesPerSec: RATE * 8, nBlockAlign: 8, wBitsPerSample: 32, cbSize: 0 }
+}
 fn capture(me: u32, app: &str, post: &Post<[f32; BANDS]>, flat: &mut bool) -> Result<()> {
     unsafe {
         let e = enumerator()?;
         let d = output_of(&e, app)?;
         let here = take(d.GetId()?);
         let c: IAudioClient = d.Activate(CLSCTX_ALL, None)?;
-        let f = c.GetMixFormat()?;
-        let (channels, rate, bits) = ((*f).nChannels as usize, (*f).nSamplesPerSec as f32, (*f).wBitsPerSample);
-        let r = c.Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, 2_000_000, 0, f, None);
-        CoTaskMemFree(Some(f as _));
-        r?;
-        // The shared mix is always 32-bit float.
-        if bits != 32 || channels == 0 {
-            return Ok(());
-        }
+        // Windows turns whatever the output mixes into this. Some outputs with eight channels do not let anybody listen in
+        // their own format, and music shared among eight channels would be too quiet to move the bars.
+        let f = stereo();
+        let how = AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+        c.Initialize(AUDCLNT_SHAREMODE_SHARED, how, 2_000_000, 0, &f, None)?;
         let cap: IAudioCaptureClient = c.GetService()?;
         c.Start()?;
         let mut ring = vec![0f32; N];
@@ -425,14 +427,14 @@ fn capture(me: u32, app: &str, post: &Post<[f32; BANDS]>, flat: &mut bool) -> Re
                 cap.GetBuffer(&mut p, &mut n, &mut flags, None, None)?;
                 let silent = flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || p.is_null();
                 for i in 0..n as usize {
-                    let s = if silent { 0.0 } else { (0..channels).map(|k| *(p as *const f32).add(i * channels + k)).sum::<f32>() / channels as f32 };
-                    ring[at] = s;
+                    let s = p as *const f32;
+                    ring[at] = if silent { 0.0 } else { (*s.add(i * 2) + *s.add(i * 2 + 1)) / 2.0 };
                     at = (at + 1) % N;
                 }
                 any |= n > 0 && !silent;
                 cap.ReleaseBuffer(n)?;
             }
-            if let Some(levels) = dance.step(if any { bands(&ring, at, rate) } else { [SILENCE; BANDS] }) {
+            if let Some(levels) = dance.step(if any { bands(&ring, at, RATE as f32) } else { [SILENCE; BANDS] }) {
                 if LISTENING.load(Relaxed) == me {
                     *flat = levels == [0.0; BANDS];
                     post(levels);
@@ -450,7 +452,7 @@ fn capture(me: u32, app: &str, post: &Post<[f32; BANDS]>, flat: &mut bool) -> Re
 const SILENCE: f32 = -120.0;
 /// How far below its loudest moments a band can drop before its bar lies flat, in dB. Music as it is sold today stays
 /// within a few dB, so measured against full scale the bars would hardly move.
-const SPAN: f32 = 22.0;
+const SPAN: f32 = 14.0;
 /// Anything whose peaks are lower than this is shown as quiet, not blown up.
 const FAINT: f32 = -38.0;
 
@@ -470,16 +472,16 @@ impl Dance {
     /// Called about 30 times a second. `None`: still flat, nothing new to show.
     fn step(&mut self, db: [f32; BANDS]) -> Option<[f32; BANDS]> {
         for (t, db) in self.top.iter_mut().zip(db) {
-            // It takes some ten seconds to get used to a quieter song.
-            *t = (*t - 0.1).max(db).max(FAINT);
+            // It takes some seconds to get used to a quieter song.
+            *t = (*t - 0.15).max(db).max(FAINT);
         }
         let loudest = self.top.iter().copied().fold(FAINT, f32::max);
         for ((o, db), t) in self.out.iter_mut().zip(db).zip(self.top) {
             // Mostly against its own peaks, and a little against the loudest band, so that a deep voice still looks deep.
             let top = t * 0.8 + loudest * 0.2;
             let now = ((db - top) / SPAN + 1.0).clamp(0.0, 1.0);
-            // Up at once, down gently.
-            *o = if now > *o { *o + (now - *o) * 0.65 } else { *o * 0.7 + now * 0.3 };
+            // Up at once, down briskly.
+            *o = if now > *o { *o + (now - *o) * 0.78 } else { *o * 0.55 + now * 0.45 };
         }
         if self.out.iter().all(|v| *v < 0.01) {
             self.out = [0.0; BANDS];
@@ -584,5 +586,19 @@ mod tests {
         assert!(rank(app, &[s("Spotify.exe", false)], 0.0, false) < rank(app, &game, 0.9, true));
         assert!(rank("308046B0AF4A39CB", &spotify, 0.9, false) < rank("308046B0AF4A39CB", &game, 0.1, true));
         assert!(rank("308046B0AF4A39CB", &spotify, 0.9, false) > rank("308046B0AF4A39CB", &[], 0.0, true));
+    }
+    #[test]
+    fn compressed_loud_music_still_moves_the_bars() {
+        let mut d = Dance { top: [-6.0; BANDS], ..Default::default() };
+        let heights: Vec<f32> = (0..160)
+            .filter_map(|i| {
+                let db = if i % 8 < 3 { -6.0 } else { -12.0 };
+                d.step([db; BANDS])
+            })
+            .skip(80)
+            .map(|v| v[0])
+            .collect();
+        let swing = heights.iter().copied().fold(0.0, f32::max) - heights.iter().copied().fold(1.0, f32::min);
+        assert!(swing > 0.25, "swing={swing}");
     }
 }

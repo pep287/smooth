@@ -26,9 +26,11 @@ fn batteryhub_exe() -> Option<PathBuf> {
         .into_iter()
         .filter_map(|(root, key)| util::reg_text(root, key, "InstallLocation"))
         .map(|dir| PathBuf::from(dir).join(EXE));
+    // A portable copy, in a folder of its own next to Smooth.
+    let beside = env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("BatteryHub").join(EXE)));
     let path = env::var_os("PATH");
     let on_path = path.iter().flat_map(|dirs| env::split_paths(dirs)).map(|dir| dir.join(EXE));
-    explicit.into_iter().chain(installed).chain(on_path).find(|exe| exe.is_absolute() && exe.is_file())
+    explicit.into_iter().chain(installed).chain(beside).chain(on_path).find(|exe| exe.is_absolute() && exe.is_file())
 }
 
 fn snapshot(path: &Path) -> Option<Vec<Peripheral>> {

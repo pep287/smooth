@@ -30,6 +30,9 @@ jobs:
       - run: rustup update stable --no-self-update && rustup default stable
       - run: cargo test --workspace --locked
       - run: cargo build --release --locked -p smooth-shell
+        env:
+          # A copy looks for updates where it was built.
+          SMOOTH_REPO: ${{ github.repository }}
       - name: It says what it should
         run: test "$(target/release/smooth.exe --version | tr -d '\r')" = "Smooth ${TAG#v}"
       - run: mkdir out && cp target/release/smooth.exe notes.md out && cd out && sha256sum -t smooth.exe > SHA256SUMS.txt

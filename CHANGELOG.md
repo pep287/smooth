@@ -3,6 +3,22 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Fork
+
+### New
+
+- "Device batteries" shows the battery of mice, keyboards, headsets and controllers, with the help of BatteryHub. Turn it on under
+  Settings → Bar → Islands.
+
+### Fixed
+
+- The wave beside a song moves on outputs with more than two channels, such as 7.1 headsets. Some of them kept it still.
+- The wave follows the beat more closely.
+- The pill follows the player that started last. A video in Zen or Firefox no longer hides behind a paused Spotify, or the other way round.
+- The title and the cover of a video no longer stay those of the one before.
+- A player that does not answer no longer holds up the others.
+- A video paused in Zen or Firefox goes away after a minute, and comes back when it plays. They keep announcing it for hours.
+
 ## 0.6.0
 
 ### New
